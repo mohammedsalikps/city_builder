@@ -4,12 +4,29 @@ A 3D construction game where players learn construction through challenges,
 unlock building elements, and eventually create houses, villas, neighbourhoods,
 cities, forests and custom worlds.
 
+> **Status: prototype (v0.1.0), under active development.** Challenge Mode
+> (World 1, ten levels), free building, planned houses, the Interior Explorer
+> and the RealWorld Explorer (Burj Khalifa, Eiffel Tower, Golden Gate Bridge)
+> run in the browser. Progress and creations are stored in `localStorage` on
+> the device only; there are no accounts and no database. The AI builder needs
+> server-side provider keys and falls back to an on-device interpreter without
+> them. Several catalogue objects still use placeholder or procedural models
+> (see "Kenney art" below). No Android project is committed to this repository.
+> The delivery notes in [`docs/`](docs/) describe what was and was not verified.
+
 ## Stack
 
 - TypeScript (strict)
 - three.js for the 3D world
 - Vite for dev server and bundling
 - Plain DOM for UI (no framework)
+- Serverless functions in `api/` (Web `Request`/`Response` handlers, deployed
+  on Vercel and served by the Vite dev server through a small plugin in
+  `vite.config.ts`) for the optional AI builder and speech-to-text
+- `@anthropic-ai/sdk` on the server side; Groq, Cloudflare Workers AI or any
+  OpenAI-compatible endpoint can be configured instead (`server/aiProviders.ts`)
+- `@capacitor/core` and `@capacitor/app` for the Android back button when the
+  web build is wrapped as a native app (`src/android/`)
 
 ## Commands
 
@@ -19,6 +36,44 @@ npm run dev      # dev server on http://localhost:5180
 npm run build    # typecheck + production build into dist/
 npm run preview  # serve the production build
 ```
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (Vite bundle)"]
+    Input["InputManager<br/>pointer + keyboard"] --> Actions["GameActions"]
+    UI["UIManager + screens<br/>(plain DOM)"] --> Actions
+    Actions --> Store["GameStore<br/>single source of truth"]
+    Store --> UI
+    Store --> Renderer["ConstructionRenderer<br/>three.js meshes"]
+    Store --> Challenge["ChallengeSystem<br/>blueprint matcher"]
+    Challenge --> Progress["ProgressionService"]
+    Progress --> LS[("localStorage")]
+    Store --> MyWorld["My World / plans<br/>src/creative"]
+    MyWorld --> LS
+    Data["JSON content<br/>src/data"] --> Store
+    RW["RealWorld Explorer<br/>src/realworld (lazy chunk)"]
+    AiClient["AiClient<br/>src/creative/ai"]
+  end
+  subgraph Server["api/ + server/ (Vercel functions)"]
+    Build["POST /api/build"]
+    Transcribe["POST /api/transcribe"]
+    Status["GET /api/status"]
+  end
+  AiClient --> Build
+  AiClient --> Transcribe
+  AiClient --> Status
+  Build --> LLM["Chat model provider"]
+  Transcribe --> STT["Speech-to-text provider"]
+```
+
+The browser never talks to an AI provider directly and holds no credential.
+`/api/build` turns a typed or spoken request into a construction intent
+(strict JSON schema) that the browser validates again before previewing
+anything; without a configured provider the on-device `LocalInterpreter` is
+used. Provider keys and kill switches are server environment variables, listed
+at the top of `server/aiProviders.ts`.
 
 ## Structure
 
@@ -48,6 +103,25 @@ src/
   data/              JSON game content (objects.json, challenges.json) + loader index
   utils/             EventEmitter, id, math helpers
 public/assets/       static assets (models, textures) served as-is
+```
+
+Added after the list above was written (see the header comment of each file):
+
+```
+src/
+  creative/          My World: studio, templates, undo history, planned houses and
+                     neighbourhoods (plan/), the AI builder client (ai/) and the
+                     Interior Explorer logic (interior/)
+  realworld/         RealWorld Explorer: landmark content, lesson physics, models
+  visual/            materials, asset library, environment, scenery (presentation only)
+  intro/             intro sequence
+  audio/             construction sounds
+  accessibility/     reduced-motion preference
+  android/           Android back-button handling (Capacitor, no-op in the browser)
+api/                 serverless handlers: build.ts, transcribe.ts, status.ts
+server/              provider adapters, request validation and limits used by api/
+scripts/             acceptance tests, bundle measurement, placeholder asset generator
+docs/                release checklists, asset licences, delivery report
 ```
 
 ## Architecture rules
@@ -222,3 +296,40 @@ public/assets/       static assets (models, textures) served as-is
   T-junction and driveway curb cuts, suburban houses with fenced gardens, lamps, traffic lights,
   a stop sign, a small works yard, parks, a side street into a commercial district with a
   low-detail skyline, and Kenney trees in the forests. Cars remain placeholders.
+
+## Testing / verification
+
+The acceptance tests run the game's own TypeScript modules through Vite's SSR
+loader with small fakes for the DOM, so they need no browser, no WebGL and no
+extra test dependencies.
+
+```bash
+npm ci
+npm run typecheck        # tsc --noEmit
+npm run build            # typecheck + production build into dist/
+npm run test:plan        # planned construction
+npm run test:ai          # AI builder; live cloud inference is skipped without a provider key
+npm run test:interior    # Interior Explorer logic
+npm run test:walk        # first-person walk camera and input
+npm run test:realworld   # RealWorld Explorer content and models
+npm run test:explorer    # Interior / RealWorld Explorer integration
+npm run test:a11y        # reduced motion, keyboard, on-demand loading
+npm run measure:bundle   # sizes of the production build (needs dist/)
+```
+
+All of the above were run on Node.js 22 and passed; the same steps (except the
+bundle measurement) run in CI on every push and pull request
+(`.github/workflows/ci.yml`). Not covered by automated tests: rendering in a
+real browser and behaviour on real devices (see
+[`docs/real-device-test-checklist.md`](docs/real-device-test-checklist.md)).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the checks to run
+before a pull request.
+
+## License
+
+No license has been chosen yet; all rights reserved by the author until one is
+added. Third-party assets keep their own licences: the Kenney packs under
+`public/assets/3d/kenney/` ship with their original `License.txt`, and the
+RealWorld Explorer assets are listed in
+[`docs/realworld-asset-licences.md`](docs/realworld-asset-licences.md).
